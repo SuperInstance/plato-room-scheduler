@@ -27,9 +27,14 @@ pub struct SchedulableRoom {
 impl SchedulableRoom {
     pub fn new(id: &str, tile_count: usize, domain: &str) -> Self {
         SchedulableRoom {
-            id: id.into(), tile_count, domain: domain.into(),
-            last_trained_at: 0, training_count: 0, avg_confidence: 0.5,
-            has_new_tiles: false, priority_override: None,
+            id: id.into(),
+            tile_count,
+            domain: domain.into(),
+            last_trained_at: 0,
+            training_count: 0,
+            avg_confidence: 0.5,
+            has_new_tiles: false,
+            priority_override: None,
         }
     }
     pub fn temperature(&self) -> RoomTemp {
@@ -43,7 +48,12 @@ impl SchedulableRoom {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RoomTemp { Cold, Warm, Hot, Crystallized }
+pub enum RoomTemp {
+    Cold,
+    Warm,
+    Hot,
+    Crystallized,
+}
 
 #[derive(Debug, Clone)]
 pub struct TrainBudget {
@@ -51,7 +61,12 @@ pub struct TrainBudget {
     pub available_minutes: u64,
 }
 impl Default for TrainBudget {
-    fn default() -> Self { TrainBudget { max_concurrent: 2, available_minutes: 120 } }
+    fn default() -> Self {
+        TrainBudget {
+            max_concurrent: 2,
+            available_minutes: 120,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -66,32 +81,54 @@ pub struct RoomScheduler;
 
 impl RoomScheduler {
     pub fn classify(room: &SchedulableRoom, now: u64) -> TrainPriority {
-        if let Some(p) = room.priority_override { return p; }
+        if let Some(p) = room.priority_override {
+            return p;
+        }
         match room.temperature() {
             RoomTemp::Cold => TrainPriority::Skip,
-            RoomTemp::Warm => if room.has_new_tiles { TrainPriority::Normal } else { TrainPriority::Background },
+            RoomTemp::Warm => {
+                if room.has_new_tiles {
+                    TrainPriority::Normal
+                } else {
+                    TrainPriority::Background
+                }
+            }
             RoomTemp::Hot => TrainPriority::High,
             RoomTemp::Crystallized => {
                 let hours = now.saturating_sub(room.last_trained_at) / 3600;
-                if hours > 24 { TrainPriority::Normal } else { TrainPriority::Skip }
+                if hours > 24 {
+                    TrainPriority::Normal
+                } else {
+                    TrainPriority::Skip
+                }
             }
         }
     }
 
     pub fn schedule(rooms: &[SchedulableRoom], budget: &TrainBudget, now: u64) -> Vec<TrainJob> {
-        let mut classified: Vec<(TrainPriority, &SchedulableRoom)> = rooms.iter()
+        let mut classified: Vec<(TrainPriority, &SchedulableRoom)> = rooms
+            .iter()
             .filter_map(|r| {
                 let p = Self::classify(r, now);
-                if p == TrainPriority::Skip { None } else { Some((p, r)) }
-            }).collect();
-        classified.sort_by(|a, b| b.0.cmp(&a.0));
+                if p == TrainPriority::Skip {
+                    None
+                } else {
+                    Some((p, r))
+                }
+            })
+            .collect();
+        classified.sort_by_key(|a| std::cmp::Reverse(a.0));
 
         let mut jobs = Vec::new();
         let mut used = 0u64;
         for (priority, room) in classified {
-            if jobs.len() >= budget.max_concurrent { break; }
+            if jobs.len() >= budget.max_concurrent {
+                break;
+            }
             let est = Self::estimate(room);
-            if used + est > budget.available_minutes { continue; }
+            if used + est > budget.available_minutes {
+                continue;
+            }
             let reason = match priority {
                 TrainPriority::Critical => "critical override".into(),
                 TrainPriority::High => format!("hot room ({} tiles)", room.tile_count),
@@ -99,13 +136,20 @@ impl RoomScheduler {
                 TrainPriority::Background => format!("idle cycle ({} tiles)", room.tile_count),
                 TrainPriority::Skip => unreachable!(),
             };
-            jobs.push(TrainJob { room_id: room.id.clone(), priority, estimated_minutes: est, reason });
+            jobs.push(TrainJob {
+                room_id: room.id.clone(),
+                priority,
+                estimated_minutes: est,
+                reason,
+            });
             used += est;
         }
         jobs
     }
 
-    fn estimate(room: &SchedulableRoom) -> u64 { (room.tile_count as u64 * 45) / 500 }
+    fn estimate(room: &SchedulableRoom) -> u64 {
+        (room.tile_count as u64 * 45) / 500
+    }
 
     pub fn needs_retraining(room: &SchedulableRoom, now: u64) -> bool {
         match room.temperature() {
@@ -117,7 +161,13 @@ impl RoomScheduler {
     }
 }
 
-fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+#[cfg(test)]
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
 #[cfg(test)]
 mod tests {
@@ -125,40 +175,53 @@ mod tests {
 
     #[test]
     fn test_classify_cold() {
-        assert_eq!(RoomScheduler::classify(&SchedulableRoom::new("c", 10, "x"), now()), TrainPriority::Skip);
+        assert_eq!(
+            RoomScheduler::classify(&SchedulableRoom::new("c", 10, "x"), now()),
+            TrainPriority::Skip
+        );
     }
 
     #[test]
     fn test_classify_warm_new() {
-        let mut r = SchedulableRoom::new("w", 100, "x"); r.has_new_tiles = true;
+        let mut r = SchedulableRoom::new("w", 100, "x");
+        r.has_new_tiles = true;
         assert_eq!(RoomScheduler::classify(&r, now()), TrainPriority::Normal);
     }
 
     #[test]
     fn test_classify_warm_idle() {
-        assert_eq!(RoomScheduler::classify(&SchedulableRoom::new("w", 100, "x"), now()), TrainPriority::Background);
+        assert_eq!(
+            RoomScheduler::classify(&SchedulableRoom::new("w", 100, "x"), now()),
+            TrainPriority::Background
+        );
     }
 
     #[test]
     fn test_classify_hot() {
-        assert_eq!(RoomScheduler::classify(&SchedulableRoom::new("h", 600, "x"), now()), TrainPriority::High);
+        assert_eq!(
+            RoomScheduler::classify(&SchedulableRoom::new("h", 600, "x"), now()),
+            TrainPriority::High
+        );
     }
 
     #[test]
     fn test_classify_crystallized_fresh() {
-        let mut r = SchedulableRoom::new("cr", 1500, "x"); r.last_trained_at = now();
+        let mut r = SchedulableRoom::new("cr", 1500, "x");
+        r.last_trained_at = now();
         assert_eq!(RoomScheduler::classify(&r, now()), TrainPriority::Skip);
     }
 
     #[test]
     fn test_classify_crystallized_stale() {
-        let mut r = SchedulableRoom::new("cr", 1500, "x"); r.last_trained_at = now() - 48*3600 - 1;
+        let mut r = SchedulableRoom::new("cr", 1500, "x");
+        r.last_trained_at = now() - 48 * 3600 - 1;
         assert_eq!(RoomScheduler::classify(&r, now()), TrainPriority::Normal);
     }
 
     #[test]
     fn test_override() {
-        let mut r = SchedulableRoom::new("c", 10, "x"); r.priority_override = Some(TrainPriority::Critical);
+        let mut r = SchedulableRoom::new("c", 10, "x");
+        r.priority_override = Some(TrainPriority::Critical);
         assert_eq!(RoomScheduler::classify(&r, now()), TrainPriority::Critical);
     }
 
@@ -176,10 +239,21 @@ mod tests {
 
     #[test]
     fn test_schedule_respects_concurrent() {
-        let rooms: Vec<SchedulableRoom> = (0..5).map(|i| {
-            let mut r = SchedulableRoom::new(&format!("h{}", i), 600, "x"); r.has_new_tiles = true; r
-        }).collect();
-        let jobs = RoomScheduler::schedule(&rooms, &TrainBudget { max_concurrent: 2, available_minutes: 9999 }, now());
+        let rooms: Vec<SchedulableRoom> = (0..5)
+            .map(|i| {
+                let mut r = SchedulableRoom::new(&format!("h{}", i), 600, "x");
+                r.has_new_tiles = true;
+                r
+            })
+            .collect();
+        let jobs = RoomScheduler::schedule(
+            &rooms,
+            &TrainBudget {
+                max_concurrent: 2,
+                available_minutes: 9999,
+            },
+            now(),
+        );
         assert_eq!(jobs.len(), 2);
     }
 
@@ -195,17 +269,24 @@ mod tests {
 
     #[test]
     fn test_needs_retraining_hot() {
-        let mut r = SchedulableRoom::new("h", 600, "x"); r.last_trained_at = now() - 7*3600;
+        let mut r = SchedulableRoom::new("h", 600, "x");
+        r.last_trained_at = now() - 7 * 3600;
         assert!(RoomScheduler::needs_retraining(&r, now()));
     }
 
     #[test]
     fn test_needs_retraining_cold() {
-        assert!(!RoomScheduler::needs_retraining(&SchedulableRoom::new("c", 10, "x"), now()));
+        assert!(!RoomScheduler::needs_retraining(
+            &SchedulableRoom::new("c", 10, "x"),
+            now()
+        ));
     }
 
     #[test]
     fn test_estimate() {
-        assert_eq!(RoomScheduler::estimate(&SchedulableRoom::new("x", 500, "x")), 45);
+        assert_eq!(
+            RoomScheduler::estimate(&SchedulableRoom::new("x", 500, "x")),
+            45
+        );
     }
 }
